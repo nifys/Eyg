@@ -1247,3 +1247,1303 @@ class EyesRenderer {
 
 # ==========================================================
 # LIVE COMPOSE CANVAS
+# ==========================================================
+
+write(K + "ui/LiveEyes.kt", r'''
+package com.eyes.pet.ui
+
+import android.os.SystemClock
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxWidth
+
+import androidx.compose.runtime.*
+
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.input.pointer.pointerInput
+
+import com.eyes.pet.animation.EyesEngine
+
+import com.eyes.pet.emotions.Emotion
+
+import com.eyes.pet.eyes.EyeStyle
+import com.eyes.pet.eyes.EyesRenderer
+
+import kotlinx.coroutines.isActive
+
+@Composable
+fun LiveEyes(
+
+    style: EyeStyle,
+
+    emotion: Emotion,
+
+    onLongPress: () -> Unit
+
+) {
+
+    val renderer = remember {
+        EyesRenderer()
+    }
+
+    val engine = remember {
+        EyesEngine()
+    }
+
+    val start = remember {
+        SystemClock.uptimeMillis()
+    }
+
+    val longPressAction by rememberUpdatedState(
+        onLongPress
+    )
+
+    fun elapsed(): Long {
+        return SystemClock.uptimeMillis() - start
+    }
+
+    var frame by remember {
+        mutableStateOf(engine.frame(0L))
+    }
+
+    SideEffect {
+        engine.emotion = emotion
+    }
+
+    LaunchedEffect(engine) {
+
+        while (isActive) {
+
+            withFrameNanos {
+
+                frame = engine.frame(
+                    elapsed()
+                )
+            }
+        }
+    }
+
+    Canvas(
+
+        modifier = Modifier
+
+            .fillMaxWidth()
+
+            .aspectRatio(1f)
+
+            .pointerInput(Unit) {
+
+                detectTapGestures(
+
+                    onTap = { point ->
+
+                        engine.touch(
+
+                            point.x / size.width * 2f - 1f,
+
+                            point.y / size.height * 2f - 1f,
+
+                            elapsed()
+                        )
+                    },
+
+                    onLongPress = {
+                        longPressAction()
+                    }
+                )
+            }
+
+            .pointerInput(Unit) {
+
+                detectDragGestures {
+
+                    change, _ ->
+
+                    change.consume()
+
+                    engine.touch(
+
+                        change.position.x /
+                            size.width * 2f - 1f,
+
+                        change.position.y /
+                            size.height * 2f - 1f,
+
+                        elapsed()
+                    )
+                }
+            }
+
+    ) {
+
+        renderer.draw(
+
+            drawContext.canvas.nativeCanvas,
+
+            size.minDimension,
+
+            frame,
+
+            style
+        )
+    }
+}
+''')
+
+
+# ==========================================================
+# WIDGET
+# ==========================================================
+
+write(K + "widget/EyesWidget.kt", r'''
+package com.eyes.pet.widget
+
+import android.app.PendingIntent
+
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProvider
+
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+
+import android.os.Bundle
+
+import android.widget.RemoteViews
+
+import com.eyes.pet.MainActivity
+import com.eyes.pet.R
+
+import com.eyes.pet.animation.EyeFrame
+
+import com.eyes.pet.emotions.Emotion
+
+import com.eyes.pet.eyes.EyesRenderer
+
+import com.eyes.pet.storage.EyesStorage
+
+import java.util.Calendar
+
+import kotlin.random.Random
+
+class EyesWidget : AppWidgetProvider() {
+
+    override fun onUpdate(
+
+        context: Context,
+
+        manager: AppWidgetManager,
+
+        ids: IntArray
+
+    ) {
+
+        update(context, manager, ids)
+    }
+
+    override fun onAppWidgetOptionsChanged(
+
+        context: Context,
+
+        manager: AppWidgetManager,
+
+        appWidgetId: Int,
+
+        newOptions: Bundle
+
+    ) {
+
+        update(
+
+            context,
+
+            manager,
+
+            intArrayOf(appWidgetId)
+        )
+    }
+
+    companion object {
+
+        fun refresh(context: Context) {
+
+            val manager =
+                AppWidgetManager.getInstance(context)
+
+            val component = ComponentName(
+
+                context,
+
+                EyesWidget::class.java
+            )
+
+            update(
+
+                context,
+
+                manager,
+
+                manager.getAppWidgetIds(component)
+            )
+        }
+
+        private fun update(
+
+            context: Context,
+
+            manager: AppWidgetManager,
+
+            ids: IntArray
+
+        ) {
+
+            if (ids.isEmpty()) {
+                return
+            }
+
+            val style = EyesStorage(context).load()
+
+            val hour = Calendar.getInstance()
+                .get(Calendar.HOUR_OF_DAY)
+
+            val night = hour >= 23 || hour < 7
+
+            val emotion = if (night) {
+
+                Emotion.SLEEPY
+
+            } else {
+
+                listOf(
+
+                    Emotion.CURIOUS,
+
+                    Emotion.HAPPY,
+
+                    Emotion.CURIOUS,
+
+                    Emotion.SURPRISED
+
+                ).random()
+            }
+
+            val frame = EyeFrame(
+
+                emotion = emotion,
+
+                gazeX = Random.nextFloat() * 1.4f - 0.7f,
+
+                gazeY = Random.nextFloat() * 0.6f - 0.3f,
+
+                leftOpen = if (night) 0.05f else 1f,
+
+                rightOpen = if (night) 0.05f else 1f
+            )
+
+            val bitmap = Bitmap.createBitmap(
+
+                384,
+
+                384,
+
+                Bitmap.Config.ARGB_8888
+            )
+
+            EyesRenderer().draw(
+
+                Canvas(bitmap),
+
+                384f,
+
+                frame,
+
+                style
+            )
+
+            val intent = Intent(
+
+                context,
+
+                MainActivity::class.java
+
+            ).apply {
+
+                flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP
+            }
+
+            val pending = PendingIntent.getActivity(
+
+                context,
+
+                100,
+
+                intent,
+
+                PendingIntent.FLAG_IMMUTABLE or
+                    PendingIntent.FLAG_UPDATE_CURRENT
+            )
+
+            ids.forEach { id ->
+
+                val views = RemoteViews(
+
+                    context.packageName,
+
+                    R.layout.widget_eyes
+                )
+
+                views.setImageViewBitmap(
+
+                    R.id.widget_image,
+
+                    bitmap
+                )
+
+                views.setOnClickPendingIntent(
+
+                    R.id.widget_root,
+
+                    pending
+                )
+
+                manager.updateAppWidget(
+
+                    id,
+
+                    views
+                )
+            }
+        }
+    }
+}
+''')
+
+
+# ==========================================================
+# WIDGET PIN
+# ==========================================================
+
+write(K + "widget/WidgetPin.kt", r'''
+package com.eyes.pet.widget
+
+import android.appwidget.AppWidgetManager
+
+import android.content.ComponentName
+import android.content.Context
+
+import android.widget.Toast
+
+fun requestEyesWidget(context: Context) {
+
+    val manager = AppWidgetManager.getInstance(
+        context
+    )
+
+    val component = ComponentName(
+
+        context,
+
+        EyesWidget::class.java
+    )
+
+    val requested =
+        manager.isRequestPinAppWidgetSupported &&
+            manager.requestPinAppWidget(
+
+                component,
+
+                null,
+
+                null
+            )
+
+    if (!requested) {
+
+        Toast.makeText(
+
+            context,
+
+            "Удерживайте главный экран → Виджеты → EYES",
+
+            Toast.LENGTH_LONG
+
+        ).show()
+    }
+}
+''')
+
+
+# ==========================================================
+# APPEARANCE EDITOR
+# ==========================================================
+
+write(K + "ui/AppearanceEditor.kt", r'''
+package com.eyes.pet.ui
+
+import androidx.compose.foundation.layout.*
+
+import androidx.compose.material3.*
+
+import androidx.compose.runtime.*
+
+import androidx.compose.ui.Modifier
+
+import androidx.compose.ui.unit.dp
+
+import com.eyes.pet.eyes.EyeStyle
+
+@Composable
+fun AppearanceEditor(
+
+    style: EyeStyle,
+
+    onChange: (EyeStyle) -> Unit
+
+) {
+
+    Text(
+
+        "Размер глаз",
+
+        style = MaterialTheme.typography.titleMedium
+    )
+
+    Slider(
+
+        value = style.eyeScale,
+
+        onValueChange = {
+
+            onChange(
+
+                style.copy(eyeScale = it)
+            )
+        },
+
+        valueRange = 0.65f..1.10f
+    )
+
+    Text("Размер зрачков")
+
+    Slider(
+
+        value = style.pupilScale,
+
+        onValueChange = {
+
+            onChange(
+
+                style.copy(pupilScale = it)
+            )
+        },
+
+        valueRange = 0.45f..1.40f
+    )
+
+    Text("Расстояние между глазами")
+
+    Slider(
+
+        value = style.spacing,
+
+        onValueChange = {
+
+            onChange(
+
+                style.copy(spacing = it)
+            )
+        },
+
+        valueRange = 0.78f..1.12f
+    )
+
+    Text("Наклон глаз")
+
+    Slider(
+
+        value = style.tilt,
+
+        onValueChange = {
+
+            onChange(
+
+                style.copy(tilt = it)
+            )
+        },
+
+        valueRange = -15f..15f
+    )
+
+    Spacer(Modifier.height(8.dp))
+
+    OutlinedButton(
+
+        onClick = {
+
+            onChange(
+
+                EyeStyle(
+
+                    background = style.background
+                )
+            )
+        }
+
+    ) {
+
+        Text("Сбросить форму глаз")
+    }
+}
+''')
+
+
+# ==========================================================
+# COLOR EDITOR
+# ==========================================================
+
+write(K + "ui/BackgroundEditor.kt", r'''
+package com.eyes.pet.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+
+import androidx.compose.foundation.layout.*
+
+import androidx.compose.foundation.shape.CircleShape
+
+import androidx.compose.material3.*
+
+import androidx.compose.runtime.*
+
+import androidx.compose.runtime.saveable.rememberSaveable
+
+import androidx.compose.ui.Modifier
+
+import androidx.compose.ui.draw.clip
+
+import androidx.compose.ui.graphics.Color
+
+import androidx.compose.ui.unit.dp
+
+@Composable
+fun BackgroundEditor(
+
+    selected: Int,
+
+    onColor: (Int) -> Unit
+
+) {
+
+    val colors = listOf(
+
+        0xFF000000.toInt(),
+
+        0xFF303238.toInt(),
+
+        0xFFB82132.toInt(),
+
+        0xFF174BBF.toInt(),
+
+        0xFF702AB9.toInt(),
+
+        0xFF148449.toInt(),
+
+        0xFFCB397D.toInt()
+    )
+
+    var hex by rememberSaveable {
+
+        mutableStateOf(
+
+            String.format(
+
+                "%06X",
+
+                selected and 0xFFFFFF
+            )
+        )
+    }
+
+    var error by remember {
+
+        mutableStateOf<String?>(null)
+    }
+
+    Text(
+
+        "Цвет фона",
+
+        style = MaterialTheme.typography.titleMedium
+    )
+
+    Spacer(Modifier.height(16.dp))
+
+    colors.chunked(4).forEach { row ->
+
+        Row(
+
+            modifier = Modifier.fillMaxWidth(),
+
+            horizontalArrangement =
+                Arrangement.spacedBy(12.dp)
+
+        ) {
+
+            row.forEach { color ->
+
+                Box(
+
+                    modifier = Modifier
+
+                        .size(48.dp)
+
+                        .clip(CircleShape)
+
+                        .background(Color(color))
+
+                        .border(
+
+                            if (selected == color) {
+
+                                3.dp
+
+                            } else {
+
+                                1.dp
+                            },
+
+                            if (selected == color) {
+
+                                Color.White
+
+                            } else {
+
+                                Color.DarkGray
+                            },
+
+                            CircleShape
+                        )
+
+                        .clickable {
+
+                            hex = String.format(
+
+                                "%06X",
+
+                                color and 0xFFFFFF
+                            )
+
+                            error = null
+
+                            onColor(color)
+                        }
+                )
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+    }
+
+    OutlinedTextField(
+
+        value = hex,
+
+        onValueChange = {
+
+            hex = it.removePrefix("#").take(6)
+
+            error = null
+        },
+
+        label = {
+
+            Text("HEX-цвет")
+        },
+
+        singleLine = true,
+
+        isError = error != null,
+
+        modifier = Modifier.fillMaxWidth()
+    )
+
+    if (error != null) {
+
+        Text(
+
+            error.orEmpty(),
+
+            color = MaterialTheme.colorScheme.error
+        )
+    }
+
+    Spacer(Modifier.height(12.dp))
+
+    Button(
+
+        onClick = {
+
+            when {
+
+                !hex.matches(
+
+                    Regex("[0-9a-fA-F]{6}")
+
+                ) -> {
+
+                    error = "Введите 6 символов HEX"
+                }
+
+                hex.equals(
+
+                    "FFFFFF",
+
+                    ignoreCase = true
+
+                ) -> {
+
+                    error = "Белый фон запрещён"
+                }
+
+                else -> {
+
+                    val color = android.graphics.Color
+                        .parseColor("#$hex")
+
+                    error = null
+
+                    onColor(color)
+                }
+            }
+        }
+
+    ) {
+
+        Text("Применить цвет")
+    }
+}
+''')
+
+
+# ==========================================================
+# EMOTION GALLERY
+# ==========================================================
+
+write(K + "ui/EmotionGallery.kt", r'''
+package com.eyes.pet.ui
+
+import androidx.compose.foundation.layout.*
+
+import androidx.compose.material3.*
+
+import androidx.compose.runtime.Composable
+
+import androidx.compose.ui.Modifier
+
+import androidx.compose.ui.unit.dp
+
+import com.eyes.pet.emotions.Emotion
+
+@Composable
+fun EmotionGallery(
+
+    selected: Emotion,
+
+    onSelect: (Emotion) -> Unit
+
+) {
+
+    Text(
+
+        "Выражения глаз",
+
+        style = MaterialTheme.typography.titleMedium
+    )
+
+    Spacer(Modifier.height(12.dp))
+
+    Emotion.entries.chunked(2).forEach { row ->
+
+        Row(
+
+            modifier = Modifier.fillMaxWidth(),
+
+            horizontalArrangement =
+                Arrangement.spacedBy(8.dp)
+
+        ) {
+
+            row.forEach { emotion ->
+
+                FilterChip(
+
+                    selected = selected == emotion,
+
+                    onClick = {
+
+                        onSelect(emotion)
+                    },
+
+                    label = {
+
+                        Text(emotion.title)
+                    },
+
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+    }
+}
+''')
+
+
+# ==========================================================
+# MAIN ACTIVITY
+# ==========================================================
+
+write(K + "MainActivity.kt", r'''
+package com.eyes.pet
+
+import android.os.Bundle
+
+import androidx.activity.ComponentActivity
+
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+
+import androidx.activity.enableEdgeToEdge
+
+import androidx.compose.foundation.layout.*
+
+import androidx.compose.foundation.rememberScrollState
+
+import androidx.compose.foundation.verticalScroll
+
+import androidx.compose.foundation.shape.RoundedCornerShape
+
+import androidx.compose.material3.*
+
+import androidx.compose.runtime.*
+
+import androidx.compose.runtime.saveable.rememberSaveable
+
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+
+import androidx.compose.ui.draw.clip
+
+import androidx.compose.ui.graphics.Color
+
+import androidx.compose.ui.platform.LocalContext
+
+import androidx.compose.ui.text.font.FontWeight
+
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+import com.eyes.pet.emotions.Emotion
+
+import com.eyes.pet.eyes.EyeStyle
+
+import com.eyes.pet.storage.EyesStorage
+
+import com.eyes.pet.ui.*
+
+import com.eyes.pet.widget.EyesWidget
+
+import com.eyes.pet.widget.requestEyesWidget
+
+import kotlinx.coroutines.delay
+
+class MainActivity : ComponentActivity() {
+
+    override fun onCreate(
+        savedInstanceState: Bundle?
+    ) {
+
+        super.onCreate(savedInstanceState)
+
+        enableEdgeToEdge()
+
+        setContent {
+
+            MaterialTheme(
+
+                colorScheme = darkColorScheme(
+
+                    primary = Color(0xFFDDE5FF),
+
+                    onPrimary = Color(0xFF10131C),
+
+                    background = Color(0xFF08090B),
+
+                    surface = Color(0xFF15171C),
+
+                    onSurface = Color.White
+                )
+
+            ) {
+
+                Surface(
+
+                    modifier = Modifier.fillMaxSize(),
+
+                    color =
+                        MaterialTheme.colorScheme.background
+
+                ) {
+
+                    EyesHome()
+                }
+            }
+        }
+    }
+
+    override fun onStop() {
+
+        super.onStop()
+
+        EyesWidget.refresh(applicationContext)
+    }
+}
+
+@Composable
+private fun EyesHome() {
+
+    val context = LocalContext.current
+
+    val storage = remember(context) {
+
+        EyesStorage(context)
+    }
+
+    var style by remember {
+
+        mutableStateOf(storage.load())
+    }
+
+    var page by rememberSaveable {
+
+        mutableStateOf("home")
+    }
+
+    var emotionName by rememberSaveable {
+
+        mutableStateOf(Emotion.CURIOUS.name)
+    }
+
+    val emotion = Emotion.valueOf(emotionName)
+
+    val scroll = rememberScrollState()
+
+    fun updateStyle(newStyle: EyeStyle) {
+
+        style = newStyle
+
+        storage.save(newStyle)
+    }
+
+    LaunchedEffect(style) {
+
+        delay(450L)
+
+        EyesWidget.refresh(context)
+    }
+
+    LaunchedEffect(page) {
+
+        scroll.scrollTo(0)
+    }
+
+    BackHandler(enabled = page != "home") {
+
+        page = "home"
+    }
+
+    Column(
+
+        modifier = Modifier
+
+            .fillMaxSize()
+
+            .safeDrawingPadding()
+
+            .padding(horizontal = 20.dp)
+
+            .verticalScroll(scroll),
+
+        horizontalAlignment =
+            Alignment.CenterHorizontally
+
+    ) {
+
+        Spacer(Modifier.height(22.dp))
+
+        Text(
+
+            "EYES",
+
+            fontWeight = FontWeight.Bold,
+
+            fontSize = 30.sp,
+
+            letterSpacing = 7.sp
+        )
+
+        Spacer(Modifier.height(6.dp))
+
+        Text(
+
+            emotion.title,
+
+            color = Color(0xFF9EA2AD),
+
+            fontSize = 14.sp
+        )
+
+        Spacer(Modifier.height(20.dp))
+
+        Box(
+
+            modifier = Modifier
+
+                .widthIn(max = 390.dp)
+
+                .fillMaxWidth()
+
+                .clip(RoundedCornerShape(32.dp))
+
+        ) {
+
+            LiveEyes(
+
+                style = style,
+
+                emotion = emotion,
+
+                onLongPress = {
+
+                    page = "emotions"
+                }
+            )
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        Text(
+
+            "Проведи пальцем, чтобы поиграть",
+
+            color = Color(0xFF9296A1),
+
+            fontSize = 13.sp
+        )
+
+        Spacer(Modifier.height(22.dp))
+
+        if (page == "home") {
+
+            EyesButton("Настроить глаза") {
+
+                page = "appearance"
+            }
+
+            EyesButton("Фон") {
+
+                page = "background"
+            }
+
+            EyesButton("Эмоции") {
+
+                page = "emotions"
+            }
+
+            Spacer(Modifier.height(8.dp))
+
+            Button(
+
+                onClick = {
+
+                    requestEyesWidget(context)
+                },
+
+                modifier = Modifier
+
+                    .fillMaxWidth()
+
+                    .height(56.dp),
+
+                shape = RoundedCornerShape(18.dp)
+
+            ) {
+
+                Text(
+
+                    "Добавить виджет",
+
+                    fontSize = 16.sp
+                )
+            }
+
+        } else {
+
+            Card(
+
+                modifier = Modifier.fillMaxWidth(),
+
+                shape = RoundedCornerShape(22.dp),
+
+                colors = CardDefaults.cardColors(
+
+                    containerColor = Color(0xFF15171C)
+                )
+
+            ) {
+
+                Column(
+
+                    modifier = Modifier.padding(18.dp)
+
+                ) {
+
+                    when (page) {
+
+                        "appearance" -> {
+
+                            AppearanceEditor(
+
+                                style = style,
+
+                                onChange = {
+
+                                    updateStyle(it)
+                                }
+                            )
+                        }
+
+                        "background" -> {
+
+                            BackgroundEditor(
+
+                                selected = style.background,
+
+                                onColor = {
+
+                                    updateStyle(
+
+                                        style.copy(
+
+                                            background = it
+                                        )
+                                    )
+                                }
+                            )
+                        }
+
+                        "emotions" -> {
+
+                            EmotionGallery(
+
+                                selected = emotion,
+
+                                onSelect = {
+
+                                    emotionName = it.name
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+
+            EyesButton("Назад") {
+
+                page = "home"
+            }
+        }
+
+        Spacer(Modifier.height(24.dp))
+
+        Text(
+
+            "EYES  •  0.1",
+
+            color = Color(0xFF696D76),
+
+            fontSize = 12.sp
+        )
+
+        Spacer(Modifier.height(30.dp))
+    }
+}
+
+@Composable
+private fun EyesButton(
+
+    title: String,
+
+    action: () -> Unit
+
+) {
+
+    FilledTonalButton(
+
+        onClick = action,
+
+        modifier = Modifier
+
+            .fillMaxWidth()
+
+            .height(54.dp),
+
+        shape = RoundedCornerShape(17.dp),
+
+        colors = ButtonDefaults.filledTonalButtonColors(
+
+            containerColor = Color(0xFF191C22),
+
+            contentColor = Color.White
+        )
+
+    ) {
+
+        Text(
+
+            title,
+
+            fontSize = 16.sp
+        )
+    }
+
+    Spacer(Modifier.height(10.dp))
+}
+''')
+
+
+print("")
+print("========================================")
+print(" EYES ANDROID PROJECT GENERATED")
+print("========================================")
+print("")
+
+files = list(Path("app").rglob("*"))
+
+for item in files:
+    if item.is_file():
+        print(item)
+
+print("")
+print("Project generation completed.")
