@@ -1,0 +1,97 @@
+name: EYES Android Build
+
+on:
+  push:
+    branches:
+      - main
+      - master
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build EYES APK
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 35
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK
+        run: |
+          sdkmanager \
+            "platforms;android-37" \
+            "build-tools;36.0.0" \
+            "platform-tools"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.3.1"
+
+      - name: Generate Android project
+        run: |
+          python3 generate.py
+
+      - name: Show generated sources
+        run: |
+          find app/src -type f | sort
+
+      - name: Generate Gradle Wrapper
+        run: |
+          gradle wrapper --gradle-version 9.3.1
+          chmod +x gradlew
+
+      - name: Package source code
+        run: |
+          zip -r EYES-Source.zip \
+            app \
+            gradle \
+            gradlew \
+            gradlew.bat \
+            settings.gradle.kts \
+            build.gradle.kts \
+            gradle.properties \
+            generate.py \
+            .github \
+            -x "*/build/*"
+
+      - name: Upload source code
+        uses: actions/upload-artifact@v4
+        with:
+          name: EYES-Source
+          path: EYES-Source.zip
+          if-no-files-found: error
+
+      - name: Build Android APK
+        run: |
+          ./gradlew :app:assembleDebug \
+            --stacktrace \
+            --no-daemon
+
+      - name: Prepare APK
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk \
+            EYES-v0.1-debug.apk
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: EYES-APK
+          path: EYES-v0.1-debug.apk
+          if-no-files-found: error
+          retention-days: 30
