@@ -14,13 +14,23 @@ permissions:
 jobs:
   build:
     name: Build EYES APK
+
     runs-on: ubuntu-latest
 
-    timeout-minutes: 35
+    timeout-minutes: 40
 
     steps:
+
+      # =====================================
+      # DOWNLOAD REPOSITORY
+      # =====================================
+
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      # =====================================
+      # JAVA
+      # =====================================
 
       - name: Setup Java 17
         uses: actions/setup-java@v4
@@ -28,35 +38,83 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+      # =====================================
+      # ANDROID SDK FIX
+      # =====================================
 
-      - name: Install Android SDK
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: ''
+          log-accepted-android-sdk-licenses: 'false'
+
+      - name: Install Android SDK packages
         run: |
+          sdkmanager --version
+
           sdkmanager \
+            "platform-tools" \
             "platforms;android-37" \
-            "build-tools;36.0.0" \
-            "platform-tools"
+            "build-tools;36.0.0"
+
+      # =====================================
+      # GRADLE
+      # =====================================
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "9.3.1"
 
-      - name: Generate Android project
+      - name: Check build environment
+        run: |
+          java -version
+          gradle --version
+          python3 --version
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          ls "$ANDROID_HOME/platforms"
+          ls "$ANDROID_HOME/build-tools"
+
+      # =====================================
+      # GENERATE PROJECT
+      # =====================================
+
+      - name: Check generator
+        run: |
+          python3 -m py_compile generate.py
+
+      - name: Generate EYES project
         run: |
           python3 generate.py
 
-      - name: Show generated sources
+      - name: Verify project files
         run: |
+          test -f settings.gradle.kts
+          test -f build.gradle.kts
+          test -f app/build.gradle.kts
+          test -f app/src/main/AndroidManifest.xml
+
+          echo "Generated files:"
           find app/src -type f | sort
+
+      # =====================================
+      # GRADLE WRAPPER
+      # =====================================
 
       - name: Generate Gradle Wrapper
         run: |
-          gradle wrapper --gradle-version 9.3.1
+          gradle wrapper \
+            --gradle-version 9.3.1 \
+            --stacktrace \
+            --no-daemon
+
           chmod +x gradlew
 
-      - name: Package source code
+      # =====================================
+      # SOURCE ZIP
+      # =====================================
+
+      - name: Create source ZIP
         run: |
           zip -r EYES-Source.zip \
             app \
@@ -70,25 +128,75 @@ jobs:
             .github \
             -x "*/build/*"
 
-      - name: Upload source code
+      - name: Upload source ZIP
         uses: actions/upload-artifact@v4
         with:
           name: EYES-Source
           path: EYES-Source.zip
           if-no-files-found: error
+          retention-days: 30
 
-      - name: Build Android APK
+      # =====================================
+      # BUILD APK
+      # =====================================
+
+      - name: Build EYES APK
         run: |
-          ./gradlew :app:assembleDebug \
+          set -o pipefail
+
+          ./gradlew \
+            :app:assembleDebug \
             --stacktrace \
-            --no-daemon
+            --no-daemon \
+            --console=plain \
+            2>&1 | tee build-log.txt
+
+      # =====================================
+      # ERROR DIAGNOSTICS
+      # =====================================
+
+      - name: Show compilation errors
+        if: failure()
+        run: |
+          if [ -f build-log.txt ]; then
+
+            echo "========== ERRORS =========="
+
+            grep -E \
+              "e: |error:|FAILURE:|What went wrong|Could not|Unresolved reference" \
+              build-log.txt || true
+
+            echo "========== END =========="
+
+            tail -n 60 build-log.txt
+
+          fi
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: EYES-Build-Log
+          path: build-log.txt
+          if-no-files-found: ignore
+
+      # =====================================
+      # PREPARE APK
+      # =====================================
 
       - name: Prepare APK
         run: |
-          cp app/build/outputs/apk/debug/app-debug.apk \
+          cp \
+            app/build/outputs/apk/debug/app-debug.apk \
             EYES-v0.1-debug.apk
 
-      - name: Upload APK
+          ls -lh EYES-v0.1-debug.apk
+
+      # =====================================
+      # UPLOAD APK
+      # =====================================
+
+      - name: Upload EYES APK
         uses: actions/upload-artifact@v4
         with:
           name: EYES-APK
